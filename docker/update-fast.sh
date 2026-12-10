@@ -111,7 +111,7 @@ fi
 # 5b. Ensure /opt/ds-pkg & /app/staticfiles belong to container runtime UID BEFORE ops_sync_kits + allow git safe.directory=* in older reused images
 WEB_UID=$(docker compose $ENV_ARG exec web id -u 2>/dev/null | tr -d '\r\n' || echo "0")
 WEB_GID=$(docker compose $ENV_ARG exec web id -g 2>/dev/null | tr -d '\r\n' || echo "0")
-docker compose $ENV_ARG exec -u 0 web sh -c "mkdir -p /app/staticfiles /opt/ds-pkg && chown -R ${WEB_UID}:${WEB_GID} /app/staticfiles /opt/ds-pkg && (command -v git >/dev/null 2>&1 && git config --system --add safe.directory '*' || true)" 2>/dev/null || true
+docker compose $ENV_ARG exec -u 0 web sh -c "mkdir -p /app/data /app/data/backups /app/staticfiles /opt/ds-pkg && chown -R ${WEB_UID}:${WEB_GID} /app/data /app/staticfiles /opt/ds-pkg && ([ -d /backups ] && chown -R ${WEB_UID}:${WEB_GID} /backups || true) && ([ \"$WEB_UID\" != \"0\" ] && [ -d /app/.git ] && chown -R ${WEB_UID}:${WEB_GID} /app/.git || true) && (command -v git >/dev/null 2>&1 && git config --system --add safe.directory '*' || true)" 2>/dev/null || true
 
 # 6. Sync Baukasten kits persistently into /opt/ds-pkg (only changed commits!)
 if [ "$NO_KITS" = "0" ]; then
