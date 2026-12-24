@@ -50,8 +50,8 @@ if [ -d ".git" ] && { [ ! -w ".git" ] || { [ -e ".git/FETCH_HEAD" ] && [ ! -w ".
 fi
 GIT_SAFE="git -c safe.directory=* -c core.fileMode=false"
 OLD_HEAD=$($GIT_SAFE rev-parse HEAD 2>/dev/null || echo "")
-if [ -d "locale" ]; then
-    find locale -name "*.mo" -type f -delete 2>/dev/null || true
+if [ -d "locale" ] && [ -d ".git" ]; then
+    $GIT_SAFE checkout -- "locale/*/LC_MESSAGES/*.mo" 2>/dev/null || true
 fi
 if [ -d ".git" ] && $GIT_SAFE rev-parse --verify HEAD >/dev/null 2>&1; then
     echo "⏬ Git pull..."
@@ -266,10 +266,26 @@ if grep -q "DatabaseCache" config/settings.py 2>/dev/null; then
     docker compose $ENV_ARG exec web python -u manage.py createcachetable 2>/dev/null || true
 fi
 
-# 8. Translations (if locale/ exists) & static files
+# 8. Translations (if locale/ exists: nur kompilieren, wenn .mo fehlt oder älter als .po) & static files
 if [ -d "locale" ]; then
-    echo "🌍 Kompiliere Uebersetzungen..."
-    docker compose $ENV_ARG exec web python -u manage.py compilemessages 2>/dev/null || true
+    NEED_MO=0
+    for po_f in locale/*/LC_MESSAGES/*.po; do
+        [ -f "$po_f" ] || continue
+        mo_f="${po_f%.po}.mo"
+        if [ ! -f "$mo_f" ] || [ "$po_f" -nt "$mo_f" ]; then
+            NEED_MO=1
+            break
+        fi
+    done
+    if [ "$NEED_MO" = "1" ]; then
+        echo "🌍 Kompiliere fehlende/veraltete Uebersetzungen..."
+        docker compose $ENV_ARG exec -u 0 web sh -c "chown -R ${WEB_UID}:${WEB_GID} /app/locale" 2>/dev/null || true
+        if ! docker compose $ENV_ARG exec web python -u manage.py langkit compile 2>/dev/null; then
+            docker compose $ENV_ARG exec web python -u manage.py compilemessages || echo "⚠ Übersetzungs-Kompilierung übersprungen (weder langkit noch msgfmt verfügbar)."
+        fi
+    else
+        echo "🌍 Uebersetzungen (.mo) bereits aktuell (B1)."
+    fi
 fi
 echo "🎨 Sammle statische Dateien..."
 docker compose $ENV_ARG exec web python -u manage.py collectstatic --noinput
