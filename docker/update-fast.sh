@@ -39,13 +39,46 @@ trap 'on_error $LINENO' ERR
 
 echo "⚡ Starte FAST Update..."
 
-# 1. Self-heal .git ownership for host user if needed, then Git Pull
-if [ -d ".git" ] && { [ ! -w ".git" ] || { [ -e ".git/FETCH_HEAD" ] && [ ! -w ".git/FETCH_HEAD" ]; }; }; then
-    HOST_UID=$(id -u)
-    HOST_GID=$(id -g)
-    echo "🔧 Repariere .git-Rechte für Host-Benutzer (${HOST_UID}:${HOST_GID})..."
-    docker compose $ENV_ARG exec -u 0 web chown -R "${HOST_UID}:${HOST_GID}" /app/.git 2>/dev/null \
-        || docker compose $ENV_ARG run --rm --no-deps -u 0 --entrypoint "" web chown -R "${HOST_UID}:${HOST_GID}" /app/.git 2>/dev/null \
+# 1. Sync APP_UID/APP_GID with host user (prevents host git pull vs container autoupdate UID ping-pong)
+HOST_UID=$(id -u)
+HOST_GID=$(id -g)
+UID_CHANGED=0
+if [ -f "$ENV_FILE" ] && [ "$HOST_UID" != "0" ]; then
+    CUR_APP_UID=$(grep -E '^APP_UID=' "$ENV_FILE" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d ' "\r' || echo "")
+    CUR_APP_GID=$(grep -E '^APP_GID=' "$ENV_FILE" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d ' "\r' || echo "")
+    if [ "$CUR_APP_UID" != "$HOST_UID" ] || [ "$CUR_APP_GID" != "$HOST_GID" ]; then
+        echo "🔧 Gleiche Container-User (APP_UID/APP_GID) in $ENV_FILE an Host-Benutzer (${HOST_UID}:${HOST_GID}) an..."
+        if grep -qE '^APP_UID=' "$ENV_FILE"; then
+            sed -i "s/^APP_UID=.*/APP_UID=${HOST_UID}/" "$ENV_FILE"
+        else
+            printf '\nAPP_UID=%s\n' "$HOST_UID" >> "$ENV_FILE"
+        fi
+        if grep -qE '^APP_GID=' "$ENV_FILE"; then
+            sed -i "s/^APP_GID=.*/APP_GID=${HOST_GID}/" "$ENV_FILE"
+        else
+            printf 'APP_GID=%s\n' "$HOST_GID" >> "$ENV_FILE"
+        fi
+        UID_CHANGED=1
+    fi
+fi
+
+# 1b. Self-heal .git (incl. .git/objects) and app code ownership for host user if needed, then Git Pull
+NEED_HEAL=0
+if [ -d ".git" ]; then
+    if [ ! -w ".git" ] || { [ -e ".git/FETCH_HEAD" ] && [ ! -w ".git/FETCH_HEAD" ]; }; then
+        NEED_HEAL=1
+    elif [ -d ".git/objects" ] && [ -n "$(find .git/objects -maxdepth 2 ! -writable 2>/dev/null | head -n1 || true)" ]; then
+        NEED_HEAL=1
+    fi
+fi
+if [ "$NEED_HEAL" = "0" ] && [ -n "$(find apps config templates docker -maxdepth 3 ! -writable 2>/dev/null | head -n1 || true)" ]; then
+    NEED_HEAL=1
+fi
+if [ "$NEED_HEAL" = "1" ]; then
+    echo "🔧 Repariere Dateirechte (.git & App-Code) für Host-Benutzer (${HOST_UID}:${HOST_GID})..."
+    CHOWN_CMD="chown -R ${HOST_UID}:${HOST_GID} /app/.git /app/apps /app/config /app/templates /app/docker 2>/dev/null; for f in manage.py requirements.txt entrypoint.sh docker-compose.yml Dockerfile; do [ -f \"/app/\$f\" ] && chown ${HOST_UID}:${HOST_GID} \"/app/\$f\" 2>/dev/null || true; done"
+    docker compose $ENV_ARG exec -u 0 web sh -c "$CHOWN_CMD" 2>/dev/null \
+        || docker compose $ENV_ARG run --rm --no-deps -u 0 --entrypoint "" web sh -c "$CHOWN_CMD" 2>/dev/null \
         || true
 fi
 GIT_SAFE="git -c safe.directory=* -c core.fileMode=false"
@@ -205,7 +238,7 @@ fi
 
 # 4. Start/update container & wait until running (not restarting) — --no-build guarantees zero image build!
 PREV_STATE="$STATE"
-if [ "$STATE" = "restarting" ]; then
+if [ "$STATE" = "restarting" ] || [ "$UID_CHANGED" = "1" ]; then
     docker compose $ENV_ARG up -d --no-build --force-recreate
 else
     docker compose $ENV_ARG up -d --no-build
@@ -237,7 +270,7 @@ if [ "$FORCE_DEPS" = "1" ] || { [ -n "$OLD_HEAD" ] && $GIT_SAFE diff --name-only
     docker compose $ENV_ARG exec -u 0 web sh -c 'grep -Ev "(django-design-studio|-django-kit)" requirements.txt > /tmp/req_ext.txt || true; [ -s /tmp/req_ext.txt ] && pip install -q --no-cache-dir --root-user-action=ignore -r /tmp/req_ext.txt || true'
 fi
 
-# 5b. Ensure /app/data, /opt/ds-pkg, /app/staticfiles & /backups belong to container runtime UID + keep .git shared-writable (never steal host .git ownership!)
+# 5b. Ensure /app/data, /opt/ds-pkg, /app/staticfiles & /backups belong to container runtime UID + keep .git shared-writable (never steal host .git/code ownership!)
 WEB_UID=$(docker compose $ENV_ARG exec web id -u 2>/dev/null | tr -d '\r\n' || echo "0")
 WEB_GID=$(docker compose $ENV_ARG exec web id -g 2>/dev/null | tr -d '\r\n' || echo "0")
 docker compose $ENV_ARG exec -u 0 web sh -c "mkdir -p /app/data /app/data/backups /app/staticfiles /opt/ds-pkg && chown -R ${WEB_UID}:${WEB_GID} /app/data /app/staticfiles /opt/ds-pkg && ([ -d /backups ] && chown -R ${WEB_UID}:${WEB_GID} /backups || true) && ([ -d /app/.git ] && chmod -R a+rwX /app/.git && (command -v git >/dev/null 2>&1 && git -C /app config core.sharedRepository all || true) || true) && (command -v git >/dev/null 2>&1 && git config --system --add safe.directory '*' || true)" 2>/dev/null || true
