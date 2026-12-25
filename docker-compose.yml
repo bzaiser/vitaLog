@@ -3,7 +3,7 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8012}:8000"
+      - "${WEB_BIND_IP:-0.0.0.0}:${APP_PORT:-8012}:8000"
     env_file:
       - .env
     volumes:
