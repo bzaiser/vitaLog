@@ -52,6 +52,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "ops_kit.security_monitor.SecurityMonitorMiddleware",
 ]
 
 if importlib.util.find_spec("whitenoise") is not None:
@@ -256,3 +257,14 @@ DESIGN_STUDIO_MENU_ITEMS = [
         "staff_only": True,
     },
 ]
+
+# Produktions- & vServer-Härtung (Cookies, Security-Header, Upload-DoS-Schutz)
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+X_FRAME_OPTIONS = "SAMEORIGIN"
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("DJANGO_MAX_UPLOAD_MB", "10")) * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("DJANGO_MAX_FILE_MEM_MB", "5")) * 1024 * 1024

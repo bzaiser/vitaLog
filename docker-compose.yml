@@ -1,5 +1,6 @@
 services:
   web:
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
     build: .
     restart: unless-stopped
     ports:
@@ -7,10 +8,12 @@ services:
     env_file:
       - .env
     volumes:
+      - ${BACKUP_DIR:-./data/backups}:/backups
       - .:/app
       - ./data:/app/data
       - ds_pkg:/opt/ds-pkg
     environment:
+      - HOME=/tmp
       - PYTHONPATH=/opt/ds-pkg
       - DESIGN_STUDIO_TARGET=/opt/ds-pkg
     command: >
