@@ -268,3 +268,6 @@ SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 X_FRAME_OPTIONS = "SAMEORIGIN"
 DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("DJANGO_MAX_UPLOAD_MB", "10")) * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("DJANGO_MAX_FILE_MEM_MB", "5")) * 1024 * 1024
+
+_raw_admin_url = os.environ.get("DJANGO_ADMIN_URL", "admin/").strip().strip("/")
+ADMIN_URL = f"{_raw_admin_url}/" if _raw_admin_url else "admin/"
